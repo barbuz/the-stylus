@@ -45,6 +45,26 @@ takes one analysis per colour (via spread) and compares against
 (majority/tie handling for an even guru count) is deliberately undecided until a
 colour is actually added. Do not add a colour without deciding that policy.
 
+### Hub reads and the saved pod list
+
+The home screen must not wait on the hub spreadsheet to show its pods.
+`HubManager` owns the two hub reads: `Totals` (the pod list) and `All Threads`
+(the Discord links).
+
+- `loadThreads()` / `loadPods()` memoise their in-flight promise, so a caller
+  that starts a read and a renderer that awaits one share a single request.
+  Do not add a call site that bypasses `getThreads()` / `getPods()`.
+- `All Threads` is read with `values.get` over A:N and its plain-text `Raw URL`
+  column. The sheet's grid extent is much larger than its data (thousands of
+  styled empty rows), so a grid read is the fallback only, for older hubs with
+  no `Raw URL`.
+- The pod list is persisted through `js/domain/hubCache.js` (localStorage key
+  `HUB_PODS_CACHE`). `RecentPodsManager` paints that snapshot immediately and
+  refreshes in the background. The cue is per-tile: each saved pod tile carries
+  its own spinner while the refresh runs, so the cue stays attached to the tile
+  and does not shift the grid. A failed refresh keeps the saved list and replaces
+  each spinner with a stale marker; it must not clear the list.
+
 ## App Shell (`js/app/`)
 
 The analysis session's mutable state lives on one object, not on the controller.
@@ -86,11 +106,44 @@ The analysis session's mutable state lives on one object, not on the controller.
   `render()` / `renderRowOutputs()` / `renderAnalysisDisplay()` must re-check the
   token before writing, and the deck-notes gate shares `CardPresenter`, so keep
   the guard inside it rather than at the call sites.
+- `renderRowOutputs()` paints the outcome and the scoring controls *before* the
+  analysis list awaits its thread link; only the analysis list is deferred.
+  Do not move the buttons back behind that await: it made the controls wait on
+  the network after a score.
 - `EventBus` / `APP_EVENTS` carry the login / logout / signature flow.
   `main.js` subscribes in `setupEventSubscriptions()`; `AuthManager` and
   `GuruSignature` emit and subscribe through the bus they are handed. Handler
   registration in `main.js` is guarded by `_domBound` / `_signatureHandlersBound`
   so it is idempotent.
+
+### Sheet reads, writes and the clocks gate
+
+A pod load must stay cheap: the scoring screen re-fetches on every reload, so
+an extra round trip is felt on every score.
+
+- `GoogleSheetsAPI.getSheetData()` reads the metadata sheet, Deck Notes and
+  every guru window in **one** `values.batchGet`. Keep new pod-wide reads in
+  that request rather than adding a `values.get`; both the fake-gapi unit
+  fixture and the e2e stub support full ranges through `batchGet`.
+- `getSheetMetadata()` caches titles/ids per spreadsheet. `getSheetData()`
+  forces a fresh read so a pod load sees the current tabs; checked writes
+  (`checkedUpdateSheetData`, `clearCell`, `clearCells`, `unhideGuruSheets`)
+  reuse the cache. Do not reintroduce a metadata fetch on every write.
+  `unhideGuruSheets()` updates the cached hidden flags in place.
+- The clocks gate's hand-off deliberately re-fetches the pod: the gate can
+  stay open for minutes while other gurus work, so the values read at load may
+  be stale. That re-fetch is now one metadata read plus one `batchGet`, not a
+  second full download; keep it. `startGuruing()` guards against a double
+  click.
+- The gate polls Deck Notes every 3s while visible. `pullUpdates()` skips
+  while the tab is hidden or a pull is already in flight, and a
+  `visibilitychange` handler pulls once when the guru returns. Keep the 3s
+  cadence while visible; do not lengthen it, because several gurus fill clocks
+  in parallel.
+- Bulk claim sends only rows whose current-colour signature is still empty. It
+  must apply `result.skipped` even when `updatedCells` is 0; that is the
+  all-taken case. A single contested claim reads the winning signature from
+  `result.skipped` and refreshes the row locally instead of reloading the pod.
 
 ### The guru signature
 
@@ -256,6 +309,53 @@ at a time before guruing can start. It is a gate and a view at once:
   - A deck whose goldfish signature matches `state.signature` gets the same
     `current-guru-row` highlight as the match table.
 
+## Day and night theme
+
+The app has a light (day) and dark (night) face. It is a **theming layer over the
+existing design**, not a redesign: the layout, type and controls are unchanged;
+only the palette follows the theme. The night face is the barbuz cool blue-black;
+the day face is the app's existing neutral-light palette, so the two are not a
+straight brightness swap. **Blue is the one colour that crosses both** — day uses
+the darker tone, night the brighter one.
+
+- **One source of truth:** the token blocks at the top of `styles/main.css`
+  (`:root` for day, `html[data-theme='dark']` for night). Every colour in that
+  file must be a `var(--token)`. A raw hex value below the token blocks is a
+  bug: the night face cannot follow it. Add a token rather than a one-off colour.
+- **No flash:** the inline script in `index.html` sets `data-theme` and the
+  browser-chrome `theme-color` before first paint. It reads the same
+  `stylus_theme` key that `CONFIG.STORAGE_KEYS.THEME` exposes, so changing one
+  means changing the other. The script cannot import modules, which is why the
+  key is duplicated there.
+- **A stored choice wins; otherwise follow the OS.** `js/domain/theme.js` is the
+  pure resolver (`resolveTheme`, `nextTheme`). An explicit toggle persists
+  `light`/`dark`; no stored value means `prefers-color-scheme`. The toggle also
+  listens for OS changes while no choice is stored.
+- **The switch:** `js/ui/themeToggle.js` owns the delegation and persistence.
+  Buttons use `[data-theme-toggle]`; a screen marks a slot with
+  `<span data-theme-toggle-slot></span>` and calls `mountThemeToggles(root)` if
+  it builds its DOM later (`deckNotesView` does this). A single delegated click
+  handler serves every switch, so a new screen must not bind its own. The
+  thumb/label state is CSS-driven from `html[data-theme]`; only `aria-checked`
+  is synced in JS.
+- **Every screen with its own chrome needs a switch**, because the header is
+  hidden while a pod is open: the analysis `editor-controls` and the deck-notes
+  `editor-controls` both carry a slot. Do not put one in the footer; the footer
+  deployment switch is tester-only.
+- **Inline styles in JS are part of the theme too.** Use classes from
+  `main.css` (as `threadModal.js` does) instead of `style="color: …"`, or the
+  element will keep a day colour on the night face.
+- **Dark-only assets:** an asset drawn for the light face (e.g. the black
+  Discord glyph) gets an `html[data-theme='dark']` filter/override rather than a
+  second file, unless it is genuinely two-colour artwork.
+- **Contrast:** day and night each clear WCAG AA for body text and controls. The
+  night accent (`#3D7BFF`) is bright, so filled controls use `--accent-ink`
+  (near-black) rather than white; day uses the darker `--accent` with white.
+  Keep that pair together when adding a filled control.
+- **`color-scheme`** is set per face, so native inputs, scrollbars and form
+  controls follow; still set `background`/`color` explicitly on any new input,
+  as browser defaults vary.
+
 ## Characterization (intentional current quirks)
 
 `tests/unit/characterization.test.js` pins these. Each is labelled CONTRACT
@@ -290,9 +390,11 @@ the-stylus/
 │   │   ├── deckNotes.js        # deck-notes parsing/grouping + per-colour statistics
 │   │   ├── diagnosticLog.js    # diagnostic-log formatting + redaction (buffer cap, filename)
 │   │   ├── guruColor.js        # colour registry: fields, sheet names, merged-column layout
+│   │   ├── hubCache.js         # persisted hub pod-list snapshot shape
 │   │   ├── inverseCheck.js     # inverse-error detection helpers
 │   │   ├── matchRows.js        # row model build + find first incomplete/discrepancy/mirror, deck stats
-│   │   └── recentEntries.js    # recent-pod/hub record shape + legacy sheetId fallback
+│   │   ├── recentEntries.js    # recent-pod/hub record shape + legacy sheetId fallback
+│   │   └── theme.js            # pure day/night resolution + browser-chrome colours
 │   ├── modules/                # ES6 class-based feature modules
 │   │   ├── authManager.js
 │   │   ├── deckNotesEditor.js         # Deck Notes gate controller: grouping, index, poll, hand-off
@@ -321,6 +423,7 @@ the-stylus/
 │   │   ├── matchStatus.js             # Pure match-status descriptors/markup
 │   │   ├── overviewTableModal.js      # Generic jump-to-row table modal (matches/decks)
 │   │   ├── matchTablePresenter.js     # Row/status options for the match table
+│   │   ├── themeToggle.js             # Day/night switch: mount, delegated click, persistence
 │   │   ├── threadModal.js             # Create-thread modal, open/close/destroy
 │   │   └── threadPresenter.js         # Builds the Discord thread text for a row
 │   ├── services/               # Small infrastructure helpers
@@ -331,7 +434,7 @@ the-stylus/
 │       ├── log.js              # logger + bounded diagnostic buffer (debug gated by ?debug)
 │       ├── podUtils.js         # pod name <-> code conversion
 │       └── urlUtils.js         # Sheet URL validation/parsing/sanitising
-├── styles/main.css             # All application styles
+├── styles/main.css             # All application styles + day/night token blocks
 ├── sw.js                       # Service worker: APP_VERSION, precache list, Scryfall cache
 ├── site.webmanifest            # PWA manifest
 ├── favicons/ images/           # Static assets
@@ -417,10 +520,11 @@ Notes:
   `unhideGuruSheets` is observable and the clocks gate can hand off to analysis.
   A synthetic fixture can seed hidden guru tabs with `realPodSpreadsheet({
   guruHidden: true })`.
-- `values.batchGet` returns one cell per range; parsed A1 columns are 0-based,
-  so it adds 1 when indexing the modelled cells. Keep that offset when adding a
-  reader — an off-by-one here makes `checkedUpdateSheetData`'s precondition fail
-  and silently skips the write.
+- `values.batchGet` returns the full grid for each range, so it serves both the
+  pod's window reads and a checked write's single-cell reads. Parsed A1 columns
+  are 0-based, so it adds 1 when indexing the modelled cells. Keep that offset
+  when adding a reader — an off-by-one here makes `checkedUpdateSheetData`'s
+  precondition fail and silently skips the write.
 - Some tests intentionally document current quirks rather than desired behaviour
   (look for the "Characterization:" comments). Update those deliberately.
 
@@ -465,6 +569,56 @@ pin down, each of which a synthetic fixture had wrong or absent:
   format the app sees.
 - Decklists are pipe-separated and rendered as separate card lines; the pipes
   are not shown to the user.
+
+### Previewing changes with a local mock
+
+When the user asks for a preview that bypasses Google login, build a temporary
+mock outside the repository. Never put a login bypass in app code, `sw.js` or
+`index.html` that ships: the only safe place for it is the throwaway copy.
+
+The recipe that worked:
+
+1. Copy the shipped static files to `/tmp/stylus-mock` — `index.html`, `sw.js`,
+   `site.webmanifest`, `js/`, `styles/`, `images/`, `favicons/`.
+2. In the copy's `index.html`, remove the two Google CDN `<script>` tags
+   (`https://apis.google.com/js/api.js` and
+   `https://accounts.google.com/gsi/client`) and add
+   `<script src="mock-login.js"></script>` in `<head>`. It must run before the
+   app's module script.
+3. `mock-login.js` is a browser-side version of the in-page worker in
+   `tests/e2e/stubs.js` (`installStubs`'s `addInitScript` body). If a previous
+   copy exists at `/tmp/stylus-mock/mock-login.js`, reuse it; otherwise rebuild
+   from that file. It must define:
+   - `window.gapi` with `load`, `client.init`, `setToken`, and the modelled
+     `sheets` (`spreadsheets.get`, `values.get` / `batchGet` / `batchUpdate` /
+     `clear` / `batchClear`) and `drive.files` / `request` clients.
+   - `window.google.accounts.oauth2.initTokenClient` returning a client whose
+     `requestAccessToken` calls `callback` immediately with a mock
+     `access_token` and a long `expires_in`.
+   - A `fetch` override for `openidconnect.googleapis.com/v1/userinfo`
+     returning a mock email.
+   - `delete Navigator.prototype.serviceWorker`, so the real worker cannot
+     serve a stale shell or reload the page mid-preview.
+4. Seed a restored session before the app modules run:
+   `access_token`, a future `token_expiry`, `remember_user=true`, `user_id`,
+   `guru_signature` (use `alice` so the sample pod opens on the current guru's
+   matches), and `recent_pods`. The Drive preference file must also return
+   `{ guruSignature: 'alice', recentPods: [{ spreadsheetId: 'mock-pod-1',
+   title: 'Test Pod', url, ... }], recentHubs: [], schemaVersion: 1 }`.
+5. Model a sample pod with four guru rows, a `Deck Notes` sheet and no metadata
+   sheet. Use real card names (`Black Lotus | Channel | Fireball`, etc.) so
+   Scryfall serves real card art. Leave one row unscored for the current guru,
+   one unclaimed row, and one row with disagreeing analyses so the discrepancy
+   path is visible.
+6. Serve the copy on a work-host port:
+   `cd /tmp/stylus-mock && python3 -m http.server 12000 --bind 0.0.0.0`.
+   The preview is the work-1 host; `/?pod=mock-pod-1` goes straight to analysis
+   and `/` is the signed-in home with an **Open Test Pod** link.
+7. Add a small mock banner only in the copy so a tester knows the data is fake.
+
+Check light and night on the home header, analysis controls, deck notes and the
+thread modal. The mock directory and `mock-login.js` are not committed, not
+referenced by `index.html` / `sw.js`, and must stay outside the repository.
 
 ### CI billing
 
@@ -562,9 +716,8 @@ merged in staging does not appear in production by itself.
 
 **Agents do not merge PRs.** The procedure above describes the project's release
 flow, not a grant of authority to an agent: opening a PR is the end of an agent's
-job. Do not mark a PR ready for review, merge it, or delete its branch unless the
-user explicitly asks. Leave the PR open with its CI status for the user to review
-and merge themselves.
+job. Do not merge it or delete its branch unless the user explicitly asks. Leave
+the PR open with its CI status for the user to review and merge themselves.
 
 ### Production and preview deployments
 
@@ -710,7 +863,7 @@ only flips between exactly two.
 - **Sheet ids:** `spreadsheetId` is the spreadsheet file id (the `batchUpdate` / `values.get` target); `sheetId` is the numeric tab id inside it (Google's own `updateCells.start.sheetId`). Never use `sheetId` for the file — passing the tab id where the file id belongs makes the real API 404, and the e2e stub does not catch it. The persisted recent-pods/hubs records are the one place the old key lingers: they are shared with production via localStorage and Drive appData, so new writes use `spreadsheetId` while reads still accept the legacy `sheetId` through `js/domain/recentEntries.js`. That fallback is temporary and marked `LEGACY`; drop it once no old records remain.
 - **No new dependencies:** the project deliberately loads everything from CDNs and ships no bundler. Confirm with the user before adding a package. Playwright is the one agreed exception, and it is dev-only: it must never be imported by app code or added to `sw.js`/`index.html`.
 - **Commits:** short imperative subjects, often `<Area>: <change>` (e.g. `Fix next button not going to current guru's matches first`).
-- **Pull requests:** open a PR and stop there. Never mark a PR ready for review, merge it, or delete its branch unless the user explicitly asks. See "Work happens in staging first" above.
+- **Pull requests:** open a PR and stop there. Never merge it or delete its branch unless the user explicitly asks. See "Work happens in staging first" above.
 
 ## Keeping Docs in Sync
 

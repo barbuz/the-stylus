@@ -10,6 +10,39 @@ a release; `## [Unreleased]` may sit above it and is ignored.
 Each release lists what changed for a guru, with the PR number that carried it.
 Compare this file between the two deployments to see what production is missing.
 
+## [2026.12] - 2026-12-17
+
+Monthly promotion to production. It carries the day/night theme, the fan content
+disclaimer, the cached hub pod list, and the batched reads that make loading,
+claiming and scoring faster.
+
+### Added
+
+- A **Day / Night** switch, available in the header and in the analysis and
+  deck-notes controls. The app follows your device's light/dark preference by
+  default and remembers an explicit choice. Night is a cool blue-black face;
+  day keeps the existing light layout with the same blue family
+- A **fan content disclaimer** in the footer. The Stylus is unofficial Fan
+  Content and uses Wizards of the Coast art, and the footer now says so in
+  Wizards' own wording
+
+### Changed
+
+- A month's hub opens from its saved pod list straight away and refreshes in
+  the background. While that refresh runs each pod tile shows its own spinner,
+  so you know the list may be out of date without the rest of the grid moving,
+  and if the refresh fails the saved list stays with a stale marker on each
+  tile. Opening a match also reads the hub's thread links once instead of twice,
+  and only the rows that actually exist, which makes the hub much quicker to
+  load at the start of a session
+- Loading and scoring are much faster. A pod load asks Google Sheets for all its
+  ranges in one request and keeps the tab list for the session, so claiming a
+  deck no longer re-reads it, and starting guruing after the clocks gate re-reads
+  the pod in two requests instead of eight. Scoring a match re-reads the pod in
+  two requests instead of seven. The clocks gate only polls while it is on
+  screen, the scoring buttons no longer wait for the Discord thread link, and
+  Claim deck sends only the matches that are still unclaimed
+
 ## [2026.11] - 2026-11-15
 
 Monthly promotion to production. It carries the session-lifecycle fixes (silent

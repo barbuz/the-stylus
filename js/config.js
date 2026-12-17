@@ -15,7 +15,7 @@ export const CONFIG = {
     ].join(' '),
 
     // Application settings
-    APP_NAME: 'The Stylus',
+    APP_NAME: 'the stylus',
 
     // Local storage keys
     STORAGE_KEYS: {
@@ -27,12 +27,18 @@ export const CONFIG = {
         LAST_LOGIN: 'last_login',
         RECENT_PODS: 'recent_pods',
         RECENT_HUBS: 'recent_hubs',
+        // Last pod list read from each hub, keyed by spreadsheet id. Lets the
+        // home screen render a hub before the Totals read returns.
+        HUB_PODS_CACHE: 'hub_pods_cache',
         // Diagnostic log ring buffer, kept in sessionStorage (not localStorage)
         // so it survives a reload but not a new session.
         DIAGNOSTIC_LOG: 'stylus_diagnostic_log',
         // Which deployment this browser should open deep links in. Absent or
         // unknown means "leave me on whichever deployment the link points at".
         PREFERRED_DEPLOYMENT: 'preferred_deployment',
+        // Explicit day/night choice. Absent means follow the OS preference.
+        // The key is duplicated by the pre-paint script in index.html.
+        THEME: 'stylus_theme',
     }
 };
 
@@ -41,13 +47,13 @@ export const CONFIG = {
 // Google appData preferences file.
 export const DEPLOYMENTS = {
     production: {
-        label: 'Production',
-        appName: 'The Stylus',
+        label: 'production',
+        appName: 'the stylus',
         path: '/the-stylus/'
     },
     preview: {
-        label: 'Preview',
-        appName: 'The Stylus - Preview',
+        label: 'preview',
+        appName: 'the stylus - preview',
         path: '/the-stylus-staging/'
     }
 };
