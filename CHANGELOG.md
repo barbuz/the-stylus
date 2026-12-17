@@ -10,7 +10,11 @@ a release; `## [Unreleased]` may sit above it and is ignored.
 Each release lists what changed for a guru, with the PR number that carried it.
 Compare this file between the two deployments to see what production is missing.
 
-## [Unreleased]
+## [2026.12] - 2026-12-17
+
+Monthly promotion to production. It carries the day/night theme, the fan content
+disclaimer, the cached hub pod list, and the batched reads that make loading,
+claiming and scoring faster.
 
 ### Added
 
