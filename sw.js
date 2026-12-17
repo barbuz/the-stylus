@@ -1,7 +1,7 @@
 // Service Worker for The Stylus PWA
 
 // Version configuration - UPDATE THIS to trigger a service worker update
-const APP_VERSION = 'v20261112c';
+const APP_VERSION = 'v20261212a';
 const APP_NAME = 'the-stylus';
 
 // Get the base path (works for both root and subdirectory deployments)
@@ -28,9 +28,11 @@ const urlsToCache = [
   `${BASE_PATH}js/domain/deckNotes.js`,
   `${BASE_PATH}js/domain/diagnosticLog.js`,
   `${BASE_PATH}js/domain/guruColor.js`,
+  `${BASE_PATH}js/domain/hubCache.js`,
   `${BASE_PATH}js/domain/inverseCheck.js`,
   `${BASE_PATH}js/domain/matchRows.js`,
   `${BASE_PATH}js/domain/recentEntries.js`,
+  `${BASE_PATH}js/domain/theme.js`,
   `${BASE_PATH}js/modules/authManager.js`,
   `${BASE_PATH}js/modules/deckNotesEditor.js`,
   `${BASE_PATH}js/modules/googleSheetsAPI.js`,
@@ -58,6 +60,7 @@ const urlsToCache = [
   `${BASE_PATH}js/ui/overviewTableModal.js`,
   `${BASE_PATH}js/ui/matchTablePresenter.js`,
   `${BASE_PATH}js/ui/deckTablePresenter.js`,
+  `${BASE_PATH}js/ui/themeToggle.js`,
   `${BASE_PATH}js/ui/threadModal.js`,
   `${BASE_PATH}js/ui/threadPresenter.js`,
   `${BASE_PATH}js/utils/constants.js`,
@@ -66,6 +69,7 @@ const urlsToCache = [
   `${BASE_PATH}js/utils/podUtils.js`,
   `${BASE_PATH}js/utils/urlUtils.js`,
   `${BASE_PATH}images/stylus-logo.png`,
+  `${BASE_PATH}images/barbuz-mark.svg`,
   `${BASE_PATH}images/Discord-Symbol-Blurple.svg`,
   `${BASE_PATH}images/Discord-Symbol-Black.svg`,
   `${BASE_PATH}images/compleated.webp`,
